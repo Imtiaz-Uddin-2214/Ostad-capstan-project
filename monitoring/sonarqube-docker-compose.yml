@@ -1,0 +1,20 @@
+# Standalone local SonarQube instance (alternative to SonarCloud).
+# Run separately from the app stack: docker compose -f monitoring/sonarqube-docker-compose.yml up -d
+# Then browse to http://<EC2_PUBLIC_IP>:9000 (default login admin/admin)
+version: "3.8"
+services:
+  sonarqube:
+    image: sonarqube:community
+    ports:
+      - "9000:9000"
+    environment:
+      - SONAR_ES_BOOTSTRAP_CHECKS_DISABLE=true
+    volumes:
+      - sonarqube_data:/opt/sonarqube/data
+      - sonarqube_extensions:/opt/sonarqube/extensions
+      - sonarqube_logs:/opt/sonarqube/logs
+
+volumes:
+  sonarqube_data:
+  sonarqube_extensions:
+  sonarqube_logs:

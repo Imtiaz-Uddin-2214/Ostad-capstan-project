@@ -1,0 +1,113 @@
+name: CI/CD - Build, Scan, Push, Deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  DOCKERHUB_USER: imtiaz0011
+
+jobs:
+  sonarqube:
+    name: SonarQube Code Analysis
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: SonarQube Scan
+        uses: SonarSource/sonarqube-scan-action@v4
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+
+      - name: SonarQube Quality Gate
+        uses: SonarSource/sonarqube-quality-gate-action@v1
+        timeout-minutes: 5
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        # Pipeline fails automatically here if code smells / duplication /
+        # coverage thresholds configured in sonar-project.properties are breached.
+
+  build-and-push:
+    name: Build & Push Docker Images
+    needs: sonarqube
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [go-service, node-service, python-service]
+        include:
+          - service: go-service
+            image: urlshortener-go
+          - service: node-service
+            image: urlshortener-node
+          - service: python-service
+            image: urlshortener-python
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: ./${{ matrix.service }}
+          push: true
+          tags: |
+            ${{ env.DOCKERHUB_USER }}/${{ matrix.image }}:latest
+            ${{ env.DOCKERHUB_USER }}/${{ matrix.image }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Deploy to Kubernetes (EC2 / K3s)
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v4
+
+      - name: Configure kubeconfig
+        run: |
+          mkdir -p ~/.kube
+          echo "${{ secrets.KUBE_CONFIG_BASE64 }}" | base64 -d > ~/.kube/config
+
+      - name: Update image tags and apply manifests
+        run: |
+          kubectl apply -f k8s/00-namespace.yaml
+          kubectl apply -f k8s/01-configmap.yaml
+          kubectl apply -f k8s/03-redis.yaml
+
+          kubectl set image deployment/go-service \
+            go-service=${{ env.DOCKERHUB_USER }}/urlshortener-go:${{ github.sha }} \
+            -n urlshortener --record || kubectl apply -f k8s/04-go-service.yaml
+
+          kubectl set image deployment/node-service \
+            node-service=${{ env.DOCKERHUB_USER }}/urlshortener-node:${{ github.sha }} \
+            -n urlshortener --record || kubectl apply -f k8s/05-node-service.yaml
+
+          kubectl set image deployment/python-service \
+            python-service=${{ env.DOCKERHUB_USER }}/urlshortener-python:${{ github.sha }} \
+            -n urlshortener --record || kubectl apply -f k8s/06-python-service.yaml
+
+          kubectl apply -f k8s/07-hpa.yaml
+          kubectl apply -f k8s/08-ingress.yaml
+
+      - name: Wait for rollout
+        run: |
+          kubectl rollout status deployment/go-service -n urlshortener --timeout=180s
+          kubectl rollout status deployment/node-service -n urlshortener --timeout=180s
+          kubectl rollout status deployment/python-service -n urlshortener --timeout=180s

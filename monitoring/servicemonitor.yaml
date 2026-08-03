@@ -1,0 +1,28 @@
+# NOTE: the urlshortener app services don't currently expose a Prometheus
+# /metrics endpoint themselves - this ServiceMonitor is wired up so metrics
+# can be scraped as soon as one is added (e.g. via prom-client for Node,
+# prometheus_flask_exporter for Python, or promhttp for Go).
+#
+# Until then, Prometheus + Grafana still give you full visibility via:
+#  - kube-state-metrics (pod status, deployment replica counts, restarts)
+#  - node-exporter (node CPU/memory/disk)
+#  - the HPA's own metrics (visible via `kubectl get hpa` and Grafana's
+#    "Kubernetes / Compute Resources / Namespace (Pods)" dashboard)
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: urlshortener-services
+  namespace: urlshortener
+  labels:
+    release: kube-prometheus-stack
+spec:
+  namespaceSelector:
+    matchNames:
+      - urlshortener
+  selector:
+    matchLabels:
+      monitor: "true"
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 15s

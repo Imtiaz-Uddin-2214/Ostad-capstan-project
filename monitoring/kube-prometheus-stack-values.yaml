@@ -1,0 +1,44 @@
+# Values for the prometheus-community/kube-prometheus-stack Helm chart.
+# Sized down for a single small EC2 instance (t3.medium).
+grafana:
+  enabled: true
+  adminPassword: "ChangeMe123"
+  service:
+    type: NodePort
+    nodePort: 32000
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+
+prometheus:
+  prometheusSpec:
+    retention: 3d
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+    serviceMonitorSelectorNilUsesHelmValues: false
+  service:
+    type: NodePort
+    nodePort: 30090
+
+alertmanager:
+  enabled: true
+  alertmanagerSpec:
+    resources:
+      requests:
+        cpu: 25m
+        memory: 64Mi
+
+# Reduce noise/overhead from default kubelet/node exporters we don't need for this demo
+nodeExporter:
+  enabled: true
+kubeStateMetrics:
+  enabled: true
